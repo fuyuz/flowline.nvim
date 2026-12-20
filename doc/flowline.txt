@@ -1,0 +1,263 @@
+*flowline.txt*  Explore function call hierarchies in a side panel
+
+                                                                    *flowline*
+
+==============================================================================
+CONTENTS                                                   *flowline-contents*
+
+  1. Introduction ............................ |flowline-intro|
+  2. Usage ................................... |flowline-usage|
+  3. Panel keys .............................. |flowline-keys|
+  4. Depth ................................... |flowline-depth|
+  5. Follow .................................. |flowline-follow|
+     Cursor highlights ....................... |flowline-cursor|
+  6. Mappings ................................ |flowline-mappings|
+  7. Configuration ........................... |flowline-config|
+  8. Lua API ................................. |flowline-api|
+  9. Highlights .............................. |flowline-highlights|
+
+==============================================================================
+1. Introduction                                               *flowline-intro*
+
+flowline shows the call hierarchy of a function as a tree in a panel on the
+side of the screen: the functions it calls (outgoing calls), or the functions
+that call it (incoming calls). It uses the LSP call hierarchy requests, so it
+works with any language server that supports them.
+
+Children are fetched asynchronously and cached; collapsing a node or reducing
+the depth never sends a request again. A function that appears among its own
+ancestors (recursion) is marked and not expanded.
+
+Requirements:
+- Neovim 0.11 or later
+- A language server that supports `textDocument/prepareCallHierarchy`
+
+Calling `setup()` is optional. Run |:checkhealth| `flowline` to check the
+installation and the language servers attached to the current buffer.
+
+==============================================================================
+2. Usage                                                      *flowline-usage*
+
+                                                                   *:Flowline*
+:Flowline [outgoing|incoming]
+        Show the calls of the function under the cursor in the panel.
+        Without an argument, uses the `direction` option. In the panel, uses
+        the node under the cursor.
+
+:Flowline toggle
+        Close the panel, or open it with the current tree.
+
+:Flowline focus
+        Move the cursor to the panel.
+
+:Flowline refresh
+        Fetch the tree again. Expanded nodes stay expanded and the cursor
+        stays on the same node.
+
+:Flowline close
+        Close the panel. The tree is kept for |:Flowline| `toggle`.
+
+Each line shows the function name and where it is defined: >
+    ▾ main                    main.go:12
+    ├─▾ authenticate          auth.go:30
+    │ ├── getSession          session.go:8
+    │ └─↻ authenticate        auth.go:30
+    ├─▸ execute               exec.go:5
+    └─! broken                x.go:1  <error message>
+<
+Markers: `▾` expanded, `▸` collapsed, `─` calls nothing, `↻` recursive call,
+`…` loading, `!` the request failed (expand it to try again). When the tree
+reaches `max_nodes`, a line says how many calls were left out.
+
+The tree stays as it is while you move between files. The panel belongs to
+one tab page; opening flowline in another tab page moves it there.
+
+==============================================================================
+3. Panel keys                                                  *flowline-keys*
+
+Default keys in the panel. Change them with the `keymaps` option.
+
+  `<CR>`      Jump to the definition, in the window flowline was opened from
+  `p`         Show the definition, keeping the cursor in the panel
+  `c`         Jump to the call site of the function
+  `<Space>`   Expand or collapse the node
+  `l`         Expand the node; if it is expanded, go to its first child
+  `h`         Collapse the node; if it is collapsed, go to its parent
+  `+`         Increase the depth of the whole tree
+  `-`         Decrease the depth of the whole tree
+  `t`         Switch between outgoing and incoming calls
+  `f`         Turn following the cursor on or off |flowline-follow|
+  `R`         Make the node under the cursor the root
+  `r`         Refresh
+  `q`         Close the panel
+  `?`         List the keys
+
+The call site of an outgoing call is in the parent (the caller); the call site
+of an incoming call is in the node itself.
+
+Jumps add to the |jumplist|, so CTRL-O goes back. |:Flowline| `focus` returns
+to the panel with the cursor where it was.
+
+==============================================================================
+4. Depth                                                      *flowline-depth*
+
+The depth is the number of levels expanded below the root. A new tree opens
+with the `depth` option. `+` expands one more level, fetching only the nodes
+that were never loaded; `-` collapses one level without any request.
+
+Expanding or collapsing a single node changes only that node. The next `+` or
+`-` expands exactly the nodes above the new depth again, so its result is
+always the same.
+
+==============================================================================
+5. Follow                                                    *flowline-follow*
+
+With follow on (`follow` option, or `f` in the panel), the panel tracks the
+function under the cursor of the code window, once the cursor rests
+(|CursorHold|):
+
+- If the cursor is inside a function of the tree, the call on the cursor
+  line (or else that function) is selected; collapsed parents are expanded.
+  The root does not change, and no request is sent.
+- If the function under the cursor is in the tree, it is selected.
+- Otherwise, the function becomes the root of a new tree.
+
+Jumping from the panel always lands on a function in the tree, so it never
+replaces the tree. While the cursor stays inside the body of the same
+function, no request is sent.
+
+For a function outside the tree, which function is "under the cursor" is
+decided by the language server: some servers answer for the function name
+under the cursor (in its definition or in a call), not for the function the
+cursor is in.
+
+------------------------------------------------------------------------------
+Cursor highlights                                            *flowline-cursor*
+
+As the cursor moves in the code (`highlight_cursor`, on by default), the panel
+highlights:
+
+- the function the cursor is in (|hl-FlowlineCurrent|),
+- the functions called on the cursor line (|hl-FlowlineCallSite|): for
+  outgoing calls the callees, for incoming calls the parent of the caller,
+- the collapsed node that hides any of them (|hl-FlowlineNear|).
+
+The highlights stay while the cursor is in the panel. They need no call
+hierarchy request: call sites come from the tree, and the function around the
+cursor from `textDocument/documentSymbol`, asked once per change of the file
+(some servers, like clangd, give only the position of the name for calls).
+Without document symbols, the ranges in the tree are used.
+
+Follow uses the same lookup first: inside a function of the tree, it selects
+the call on the cursor line, or else the function, without a request.
+
+==============================================================================
+6. Mappings                                                *flowline-mappings*
+
+flowline creates no global mappings. Map these to keys you like: >lua
+    vim.keymap.set('n', '<leader>fo', '<Plug>(flowline-outgoing)')
+    vim.keymap.set('n', '<leader>fi', '<Plug>(flowline-incoming)')
+    vim.keymap.set('n', '<leader>ft', '<Plug>(flowline-toggle)')
+<
+                                                    *<Plug>(flowline-outgoing)*
+<Plug>(flowline-outgoing)   Same as |:Flowline| `outgoing`.
+                                                    *<Plug>(flowline-incoming)*
+<Plug>(flowline-incoming)   Same as |:Flowline| `incoming`.
+                                                      *<Plug>(flowline-toggle)*
+<Plug>(flowline-toggle)     Same as |:Flowline| `toggle`.
+                                                       *<Plug>(flowline-focus)*
+<Plug>(flowline-focus)      Same as |:Flowline| `focus`.
+
+The panel buffer has the 'filetype' `flowline`, set after its options and
+keys, so `ftplugin/flowline.lua` or a |FileType| autocmd can change them.
+
+==============================================================================
+7. Configuration                                            *flowline-config*
+
+                                                            *flowline.setup()*
+setup({opts})
+        Change options. Only the options given change. Defaults: >lua
+    require('flowline').setup({
+      direction = 'outgoing', -- 'outgoing' | 'incoming'
+      depth = 2,              -- levels expanded when a tree opens
+      max_depth = 8,          -- `+` stops here
+      max_nodes = 2000,       -- stop adding nodes at this many
+      max_concurrent_requests = 8,
+      follow = false,         -- follow the cursor in the code
+      highlight_cursor = true, -- highlight the cursor position |flowline-cursor|
+      path_display = 'basename', -- 'basename' | 'relative' (to cwd)
+      panel = {
+        position = 'right',   -- 'right' | 'left'
+        width = 0.3,          -- a fraction of the screen below 1, else columns
+        enter = true,         -- move the cursor to the panel when it opens
+      },
+      icons = {
+        expanded = '▾',
+        collapsed = '▸',
+        leaf = '─',
+        recursive = '↻',
+        loading = '…',
+        error = '!',
+      },
+      keymaps = {
+        ['<CR>'] = 'jump',
+        ['p'] = 'preview',
+        ['c'] = 'jump_call_site',
+        ['<Space>'] = 'toggle',
+        ['l'] = 'expand',
+        ['h'] = 'collapse',
+        ['+'] = 'depth_increase',
+        ['-'] = 'depth_decrease',
+        ['t'] = 'switch_direction',
+        ['f'] = 'toggle_follow',
+        ['R'] = 'reroot',
+        ['r'] = 'refresh',
+        ['q'] = 'close',
+        ['?'] = 'help',
+      },
+    })
+<
+        A `keymaps` value is an action name, a function, or `false` to remove
+        the key. Invalid options raise an error; unknown option names are
+        reported by |:checkhealth| `flowline`.
+
+        If you resize the panel, it keeps that width until the next `setup()`.
+
+==============================================================================
+8. Lua API                                                      *flowline-api*
+
+All in `require('flowline')`:
+
+open({opts})            Like |:Flowline|. {opts}: `{ direction? }`.
+close()                 Close the panel.
+toggle()                Like |:Flowline| `toggle`.
+focus()                 Like |:Flowline| `focus`.
+refresh()               Like |:Flowline| `refresh`.
+set_depth({n})          Set the depth of the tree.
+set_follow({enabled})   Turn follow on or off; `nil` toggles.
+following()             Whether follow is on.
+
+The panel actions are in `require('flowline.actions')`, under the names used
+in `keymaps`.
+
+==============================================================================
+9. Highlights                                            *flowline-highlights*
+
+All are default links; a colorscheme can override them.
+
+  FlowlineRoot          Root names                       (Title)
+  FlowlineName          Function names                   (Function)
+  FlowlineFile          file:line                        (Comment)
+  FlowlineGuide         Tree guides                      (NonText)
+  FlowlineMarker        ▾ ▸                              (Special)
+  FlowlineRecursive     Recursive calls                  (DiagnosticWarn)
+  FlowlineLoading       … and "more" lines               (Comment)
+  FlowlineError         Failed requests                  (DiagnosticError)
+  FlowlineCurrent       Function the cursor is in        (CursorLineNr)
+  FlowlineCallSite      Called on the cursor line        (Search)
+  FlowlineNear          Collapsed node hiding them       (Underlined)
+
+                     *hl-FlowlineCurrent* *hl-FlowlineCallSite* *hl-FlowlineNear*
+See |flowline-cursor|.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:
