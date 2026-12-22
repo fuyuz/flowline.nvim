@@ -142,6 +142,13 @@ otherwise                      -> node.loading = true; queue the request
 ```
 
 - **Queue**: at most `max_concurrent_requests` requests in flight; the rest wait in FIFO order.
+- **Prefetch** (`prefetch`, default `true`): when a node's children are shown (by the depth,
+  `expand`, `restore` or a reveal), its collapsed children are loaded too, through a second queue
+  (`prefetch_queue`) that is served only when the main queue is empty. Loading a node that waits
+  there moves it to the front of the main queue. So every collapsed node on screen shows `▸`
+  or `─` correctly before it is expanded, and expanding one usually needs no request. A
+  collapsed node being prefetched is drawn as collapsed, not as loading. Prefetched nodes count
+  toward `max_nodes`.
 - **Generation**: each request remembers `session.generation`. A response for an older
   generation, or for a replaced session, is dropped.
 - **Cancel**: replacing or refreshing the session cancels in-flight requests with
@@ -183,7 +190,8 @@ For each call, in the server's order (sorted by file then line, so the order is 
   - `node.depth < D`: `expanded = true`; if not loaded, `loader.load()` and continue into the
     children when they arrive.
   - `node.depth >= D`: `expanded = false`. Children stay loaded.
-- `+` = `set_depth(D + 1)`: only nodes at the new edge that were never loaded send requests.
+- `+` = `set_depth(D + 1)`: the new edge was prefetched, so only its collapsed children are
+  requested (prefetch).
 - `-` = `set_depth(D - 1)`: no requests at all.
 - Expanding or collapsing a single node (`<Space>`, `l`, `h`) changes only that node's
   `expanded` flag and loads it if needed. The next `+` / `-` resets all flags to match the
@@ -236,8 +244,9 @@ ancestor if it was collapsed away.
 - Marker: `▾` expanded, `▸` collapsed (not loaded, or has children), `─` leaf (loaded, no
   children), `↻` recursive, `…` loading, `!` error. All configurable in `icons`.
 - A node that was never loaded is drawn as `▸` even if it calls nothing: that is only known
-  after the request. When the cache already knows the function calls nothing (it was loaded
-  elsewhere), the node is created as a loaded leaf and drawn as `─`.
+  after the request. Prefetch (4.2) loads every collapsed node on screen, so this lasts only
+  until its answer arrives (or always, with `prefetch = false`). When the cache already knows
+  the function calls nothing, the node is created as a loaded leaf and drawn as `─`.
 - `file:line` follows the name. `path_display = 'basename'` (default) or `'relative'` (to cwd).
 
 Highlight groups, all `default` links so colorschemes can override them:

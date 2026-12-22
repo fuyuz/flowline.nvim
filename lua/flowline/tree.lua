@@ -256,14 +256,4 @@ function M.is_visible(node)
   return true
 end
 
----Expands every ancestor of the node, so that it is visible.
----@param node flowline.Node
-function M.reveal(node)
-  local p = node.parent
-  while p do
-    p.expanded = true
-    p = p.parent
-  end
-end
-
 return M

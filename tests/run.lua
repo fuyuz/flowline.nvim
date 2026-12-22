@@ -63,7 +63,7 @@ end
 local function settle()
   wait_for(function()
     local s = flowline.session
-    return not s or (s.inflight == 0 and #s.queue == 0)
+    return not s or not loader.busy(s)
   end, 'requests to finish')
   vim.wait(20)
 end
@@ -187,11 +187,11 @@ test('render draws guides, markers and file:line', function()
   eq({
     '▾ main  main.lua:1',
     '├─▾ auth  auth.lua:1',
-    '│ ├─▸ session  auth.lua:11',
+    '│ ├── session  auth.lua:11',
     '│ └─▸ token  auth.lua:21',
     '├─▾ exec  exec.lua:1',
     '│ ├─▸ fetch  exec.lua:11',
-    '│ └─▸ respond  exec.lua:21',
+    '│ └── respond  exec.lua:21',
     '└── log  log.lua:1',
   }, panel_lines())
 end)
@@ -199,7 +199,8 @@ end)
 test('the winbar shows direction, depth and node count', function()
   open('main')
   local bar = vim.wo[panel_win()].winbar
-  eq(' Outgoing · depth 2 · 8 nodes', bar)
+  -- Prefetched nodes count too: the log under token and the query under fetch.
+  eq(' Outgoing · depth 2 · 10 nodes', bar)
 end)
 
 test('a recursive call is marked and not expanded', function()
@@ -228,8 +229,8 @@ end)
 test('opening loads down to the configured depth', function()
   open('main')
   eq(1, fake.count('textDocument/prepareCallHierarchy'))
-  -- main, then auth, exec and log.
-  eq(4, fake.count(OUT))
+  -- main, then auth, exec and log; then, prefetched, session, token, fetch and respond.
+  eq(8, fake.count(OUT))
 end)
 
 test('collapsing and expanding again sends no request', function()
@@ -247,8 +248,9 @@ test('+ loads only the new edge; - sends nothing; + again sends nothing', functi
   open('main')
   local before = fake.count(OUT)
   press('depth_increase')
-  -- session, token, fetch and respond. The log under token is known (cached) to call nothing.
-  eq(before + 4, fake.count(OUT))
+  -- Only the query under fetch: depth 2 was prefetched, and the log under token is known
+  -- (cached) to call nothing.
+  eq(before + 1, fake.count(OUT))
   assert(vim.tbl_contains(panel_lines(), '│   └── log  log.lua:1'), vim.inspect(panel_lines()))
   local after = fake.count(OUT)
   press('depth_decrease')
@@ -290,7 +292,42 @@ test('requests in flight stay under max_concurrent_requests', function()
     vim.wait(20)
   end
   settle()
+  eq(8, fake.count(OUT))
+end)
+
+test('collapsed nodes are prefetched behind expansions, and shown as collapsed meanwhile', function()
+  flowline.setup({ max_concurrent_requests = 1, depth = 1 })
+  fake.hold = true
+  edit('main')
+  flowline.open()
+  wait_for(function()
+    return flowline.session ~= nil
+  end, 'session')
+  vim.wait(20)
+  fake.release() -- main: auth, exec and log are prefetched, one at a time
+  vim.wait(20)
+  eq('auth', fake.requests[#fake.requests].name)
+  eq('├─▸ auth  auth.lua:1', panel_lines()[2])
+  cursor_to('log')
+  api.nvim_set_current_win(panel_win())
+  require('flowline.actions').expand()
+  vim.wait(20)
+  eq('└─… log  log.lua:1', panel_lines()[4])
+  fake.release() -- auth
+  vim.wait(20)
+  eq('log', fake.requests[#fake.requests].name, 'log moved before exec')
+  for _ = 1, 10 do
+    fake.release()
+    vim.wait(20)
+  end
+  settle()
+end)
+
+test('prefetch = false loads only what is expanded', function()
+  flowline.setup({ prefetch = false })
+  open('main')
   eq(4, fake.count(OUT))
+  eq('│ ├─▸ session  auth.lua:11', panel_lines()[3])
 end)
 
 test('an error is shown on the node, and expanding again retries', function()
@@ -335,7 +372,7 @@ test('refresh fetches again and keeps expanded nodes and the cursor', function()
   local before = fake.count(OUT)
   press('refresh')
   assert(fake.count(OUT) > before, 'requests sent again')
-  assert(vim.tbl_contains(panel_lines(), '│ │ └─▸ query  db.lua:1'), vim.inspect(panel_lines()))
+  assert(vim.tbl_contains(panel_lines(), '│ │ └── query  db.lua:1'), vim.inspect(panel_lines()))
   local line = panel_lines()[api.nvim_win_get_cursor(panel_win())[1]]
   assert(line:find('fetch', 1, true), line)
 end)

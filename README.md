@@ -107,6 +107,7 @@ require('flowline').setup({
   max_depth = 8,          -- `+` stops here
   max_nodes = 2000,       -- stop loading once the tree has this many nodes
   max_concurrent_requests = 8,
+  prefetch = true,        -- load one level below, so collapsed nodes show if they call anything
   follow = false,         -- follow the cursor in the code (see below)
   highlight_cursor = true, -- highlight the nodes at the cursor position in the code
   path_display = 'basename', -- 'basename' | 'relative'

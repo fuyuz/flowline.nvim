@@ -21,6 +21,7 @@ local M = {}
 ---@field max_depth integer `+` stops at this depth.
 ---@field max_nodes integer Stop adding nodes once the tree has this many.
 ---@field max_concurrent_requests integer Requests in flight at once.
+---@field prefetch boolean Load one level below the expanded nodes, so that collapsed nodes show whether they call anything.
 ---@field follow boolean Follow the cursor in the code.
 ---@field highlight_cursor boolean Highlight the nodes at the cursor position in the code.
 ---@field path_display 'basename'|'relative' How file names are shown.
@@ -53,6 +54,7 @@ M.defaults = {
   max_depth = 8,
   max_nodes = 2000,
   max_concurrent_requests = 8,
+  prefetch = true,
   follow = false,
   highlight_cursor = true,
   path_display = 'basename',
@@ -121,6 +123,7 @@ local function validate(opts)
   check(is_pos_int(opts.depth) and opts.depth <= opts.max_depth, '`depth` must be an integer from 1 to `max_depth`')
   check(is_pos_int(opts.max_nodes), '`max_nodes` must be a positive integer')
   check(is_pos_int(opts.max_concurrent_requests), '`max_concurrent_requests` must be a positive integer')
+  check(type(opts.prefetch) == 'boolean', '`prefetch` must be a boolean')
   check(type(opts.follow) == 'boolean', '`follow` must be a boolean')
   check(type(opts.highlight_cursor) == 'boolean', '`highlight_cursor` must be a boolean')
   check(one_of(opts.path_display, { 'basename', 'relative' }), "`path_display` must be 'basename' or 'relative'")

@@ -238,6 +238,7 @@ local function start(client, bufnr, source_win, items, direction, opts)
   s.depth = opts.depth or config.options.depth
   s.generation = 0
   s.queue = {}
+  s.prefetch_queue = {}
   s.requests = {}
   s.inflight = 0
   s.waiters = {}
@@ -417,7 +418,7 @@ function M.follow_cursor()
     local locate = require('flowline.locate')
     local target = locate.best(locate.find(s, cursor_pos))
     if target then
-      require('flowline.tree').reveal(target)
+      require('flowline.loader').reveal(s, target)
       panel.render()
       panel.set_cursor(target)
       return
@@ -452,7 +453,7 @@ function M.follow_cursor()
     local node = s and s.client_id == client.id and tree.find_by_key(s, tree.key(item)) or nil
     if s and node then
       s.current = node
-      tree.reveal(node)
+      require('flowline.loader').reveal(s, node)
       panel.render()
       panel.set_cursor(node)
     else

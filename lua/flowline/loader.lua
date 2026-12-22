@@ -14,6 +14,8 @@ local M = {}
 ---@field generation integer Bumped by `M.cancel()`; older responses are dropped.
 ---@field current? flowline.Node Found by follow with a request (the cursor was in no node's range).
 ---@field queue flowline.Node[] Nodes waiting for a request slot.
+---@field prefetch_queue flowline.Node[] Collapsed nodes waiting, after `queue`, so that they show
+---whether they call anything.
 ---@field requests table<integer, true> Request ids in flight.
 ---@field inflight integer
 ---@field waiters table<integer, fun()[]> Callbacks per node id, run when its children arrive.
@@ -125,17 +127,30 @@ function pump(s)
   if s.closed then
     return
   end
-  while s.inflight < config.options.max_concurrent_requests and #s.queue > 0 do
-    send(s, table.remove(s.queue, 1))
+  while s.inflight < config.options.max_concurrent_requests do
+    local node = table.remove(s.queue, 1) or table.remove(s.prefetch_queue, 1)
+    if not node then
+      return
+    end
+    send(s, node)
   end
 end
 
+---Whether requests are queued or in flight.
+---@param s flowline.Session
+---@return boolean
+function M.busy(s)
+  return s.inflight > 0 or #s.queue > 0 or #s.prefetch_queue > 0
+end
+
 ---Makes sure the children of `node` are loaded, then calls `on_done` (unless the session
----is replaced or cancelled first). Uses the cache when it can.
+---is replaced or cancelled first). Uses the cache when it can. A prefetch waits behind the
+---other requests; loading a node that waits as a prefetch moves it to the front.
 ---@param s flowline.Session
 ---@param node flowline.Node
 ---@param on_done? fun()
-function M.load(s, node, on_done)
+---@param prefetch? boolean
+function M.load(s, node, on_done, prefetch)
   if node.loaded then
     if on_done then
       on_done()
@@ -157,13 +172,37 @@ function M.load(s, node, on_done)
     table.insert(s.waiters[node.id], on_done)
   end
   if node.loading then
+    if not prefetch then
+      for i, n in ipairs(s.prefetch_queue) do
+        if n == node then
+          table.remove(s.prefetch_queue, i)
+          table.insert(s.queue, 1, node)
+          break
+        end
+      end
+    end
     return
   end
   node.loading = true
   node.error = nil
-  table.insert(s.queue, node)
+  table.insert(prefetch and s.prefetch_queue or s.queue, node)
   pump(s)
   s.on_change()
+end
+
+---Loads the children of the collapsed children of `node`, so that each of them shows
+---whether it calls anything (`▸` or `─`) before it is expanded.
+---@param s flowline.Session
+---@param node flowline.Node
+local function prefetch_children(s, node)
+  if not config.options.prefetch then
+    return
+  end
+  for _, c in ipairs(node.children) do
+    if not c.loaded and not c.expanded then
+      M.load(s, c, nil, true)
+    end
+  end
 end
 
 ---Drops queued and in-flight requests. Callbacks waiting for them are never called.
@@ -174,6 +213,7 @@ function M.cancel(s)
   end
   s.requests = {}
   s.queue = {}
+  s.prefetch_queue = {}
   s.inflight = 0
   s.waiters = {}
   s.generation = s.generation + 1
@@ -198,6 +238,7 @@ local function expand_to_depth(s, node)
         tree.collapse_all(c)
       end
     end
+    prefetch_children(s, node)
   end)
 end
 
@@ -226,7 +267,25 @@ function M.expand(s, node, on_done)
     return
   end
   node.expanded = true
-  M.load(s, node, on_done)
+  M.load(s, node, function()
+    prefetch_children(s, node)
+    if on_done then
+      on_done()
+    end
+  end)
+  s.on_change()
+end
+
+---Expands the ancestors of `node` so that it is visible, prefetching what they show.
+---@param s flowline.Session
+---@param node flowline.Node
+function M.reveal(s, node)
+  local p = node.parent
+  while p do
+    p.expanded = true
+    prefetch_children(s, p)
+    p = p.parent
+  end
   s.on_change()
 end
 
@@ -243,6 +302,7 @@ function M.restore(s, paths)
       for _, c in ipairs(node.children) do
         visit(c, path .. '\n' .. c.key)
       end
+      prefetch_children(s, node)
     end)
   end
   for _, root in ipairs(s.roots) do

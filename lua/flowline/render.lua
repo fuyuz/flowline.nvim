@@ -36,7 +36,8 @@ end
 ---@param icons flowline.Icons
 ---@return string icon, string group
 local function marker(node, icons)
-  if node.loading then
+  -- A collapsed node that is loading is being prefetched: it is not waited for.
+  if node.loading and node.expanded then
     return icons.loading, 'FlowlineLoading'
   elseif node.error then
     return icons.error, 'FlowlineError'
@@ -149,7 +150,7 @@ function M.winbar(session, follow)
     table.insert(parts, session.direction == 'outgoing' and 'Outgoing' or 'Incoming')
     table.insert(parts, 'depth ' .. session.depth)
     table.insert(parts, session.count .. (session.count == 1 and ' node' or ' nodes'))
-    if session.inflight > 0 or #session.queue > 0 then
+    if require('flowline.loader').busy(session) then
       table.insert(parts, 'loading')
     end
   else

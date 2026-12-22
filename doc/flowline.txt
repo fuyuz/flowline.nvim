@@ -69,6 +69,11 @@ Markers: `▾` expanded, `▸` collapsed, `─` calls nothing, `↻` recursive c
 `…` loading, `!` the request failed (expand it to try again). When the tree
 reaches `max_nodes`, a line says how many calls were left out.
 
+Collapsed nodes are loaded in the background (`prefetch`), one level below
+what is expanded, so that `▸` and `─` are known before you expand a node.
+These requests wait behind the ones for expanded nodes; expanding a node that
+is still waiting moves it to the front.
+
 The tree stays as it is while you move between files. The panel belongs to
 one tab page; opening flowline in another tab page moves it there.
 
@@ -183,6 +188,7 @@ setup({opts})
       max_depth = 8,          -- `+` stops here
       max_nodes = 2000,       -- stop adding nodes at this many
       max_concurrent_requests = 8,
+      prefetch = true,        -- load one level below the expanded nodes
       follow = false,         -- follow the cursor in the code
       highlight_cursor = true, -- highlight the cursor position |flowline-cursor|
       path_display = 'basename', -- 'basename' | 'relative' (to cwd)
